@@ -79,6 +79,95 @@ def add_watermark(image: Image.Image, text: str = "Virtual Fitting Room") -> Ima
     return img
 
 
+async def generate_background_change(
+    person_image: Image.Image,
+    background_description: str
+) -> Image.Image:
+    """
+    Генерирует изображение с измененным фоном, сохраняя человека без изменений
+    
+    Args:
+        person_image: Изображение человека
+        background_description: Текстовое описание нового фона
+    
+    Returns:
+        PIL Image с результатом
+    """
+    if not model:
+        raise HTTPException(status_code=500, detail="Gemini модель не инициализирована")
+    
+    try:
+        # Конвертация изображения человека в bytes
+        img_byte_arr = io.BytesIO()
+        person_image.save(img_byte_arr, format='PNG')
+        person_bytes = img_byte_arr.getvalue()
+        
+        # Создание image_part для человека
+        person_part = {
+            'mime_type': 'image/png',
+            'data': person_bytes
+        }
+        
+        # Промпт для смены фона
+        prompt = f"""You are an expert AI background replacement assistant.
+
+Task: Replace ONLY the background of this image with: {background_description}
+
+CRITICAL REQUIREMENTS:
+- DO NOT change the person in ANY way - keep their face, body, pose, clothing, and all details EXACTLY the same
+- DO NOT modify the person's appearance, position, or proportions
+- ONLY replace the background behind the person
+- Maintain realistic lighting that matches the new background
+- Ensure the person looks naturally placed in the new background
+- Preserve all edges and details of the person perfectly
+
+Generate a photorealistic image with the new background while keeping the person completely unchanged."""
+        
+        # Подготовка контента для Gemini
+        content_parts = [person_part, prompt]
+        
+        # Отправка запроса в Gemini
+        logger.info("🔄 Отправка запроса на смену фона в Gemini API...")
+        logger.info(f"📝 Описание фона: {background_description}")
+        
+        try:
+            response = model.generate_content(content_parts)
+        except Exception as api_error:
+            logger.error(f"❌ Ошибка API Gemini: {api_error}")
+            raise HTTPException(
+                status_code=500, 
+                detail=f"Ошибка Gemini API: {str(api_error)}"
+            )
+        
+        # Извлечение изображения из ответа
+        if hasattr(response, 'parts') and response.parts:
+            for part in response.parts:
+                if hasattr(part, 'inline_data') and part.inline_data:
+                    image_data = part.inline_data.data
+                    if image_data:
+                        result_image = Image.open(io.BytesIO(image_data))
+                        logger.info("✅ Изображение с новым фоном получено от Gemini")
+                        return result_image
+        
+        # Если нет изображения в ответе
+        logger.warning("⚠️ Gemini не вернул изображение в ответе")
+        logger.warning(f"Response type: {type(response)}")
+        logger.warning(f"Response parts: {len(response.parts) if hasattr(response, 'parts') else 'N/A'}")
+        
+        # Выбрасываем ошибку вместо возврата watermark
+        raise HTTPException(
+            status_code=500,
+            detail="Gemini API не вернул изображение. Попробуйте другой запрос или проверьте API ключ."
+        )
+        
+    except Exception as e:
+        logger.error(f"❌ Ошибка генерации фона: {e}")
+        import traceback
+        logger.error(f"Traceback: {traceback.format_exc()}")
+        # Выбрасываем исключение вместо возврата watermark
+        raise HTTPException(status_code=500, detail=f"Ошибка генерации фона: {str(e)}")
+
+
 async def generate_with_gemini(
     person_image: Image.Image,
     clothing_description: Optional[str] = None,
@@ -316,6 +405,60 @@ async def try_on_image(
     except Exception as e:
         logger.error(f"❌ Ошибка обработки запроса: {e}")
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/change-background")
+async def change_background(
+    person_image: UploadFile = File(...),
+    background_description: str = Form(...)
+):
+    """
+    Background Change: Замена фона на изображении
+    
+    Args:
+        person_image: Фото человека
+        background_description: Описание нового фона
+    
+    Returns:
+        PNG изображение с новым фоном
+    """
+    try:
+        # Чтение и конвертация изображения человека
+        image_data = await person_image.read()
+        person_img = Image.open(io.BytesIO(image_data))
+        
+        # Конвертация в RGB если нужно
+        if person_img.mode != 'RGB':
+            person_img = person_img.convert('RGB')
+        
+        logger.info(f"📸 Получено изображение: {person_image.filename}")
+        logger.info(f"🎨 Описание фона: {background_description}")
+        
+        # Генерация результата
+        result_image = await generate_background_change(
+            person_image=person_img,
+            background_description=background_description
+        )
+        
+        # Конвертация результата в PNG bytes
+        output = io.BytesIO()
+        result_image.save(output, format='PNG')
+        output.seek(0)
+        
+        return StreamingResponse(
+            io.BytesIO(output.read()),
+            media_type="image/png",
+            headers={"Content-Disposition": "inline; filename=result.png"}
+        )
+        
+    except HTTPException:
+        # Пробрасываем HTTPException как есть
+        raise
+    except Exception as e:
+        logger.error(f"❌ Ошибка обработки запроса смены фона: {e}")
+        import traceback
+        logger.error(f"Traceback: {traceback.format_exc()}")
+        raise HTTPException(status_code=500, detail=f"Ошибка обработки запроса: {str(e)}")
 
 
 if __name__ == "__main__":
