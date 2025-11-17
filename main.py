@@ -31,7 +31,18 @@ app = FastAPI(
 # CORS настройка
 # Получаем разрешенные домены из переменной окружения
 allowed_origins_str = os.getenv("ALLOWED_ORIGINS", "http://localhost:3000")
-allowed_origins = [origin.strip() for origin in allowed_origins_str.split(",")]
+
+
+def normalize_origin(origin: str) -> str:
+    """Удаляет пробелы и завершающий слеш для корректного сравнения Origin"""
+    return origin.strip().rstrip("/") if origin else origin
+
+
+allowed_origins = []
+for origin in allowed_origins_str.split(","):
+    normalized_origin = normalize_origin(origin)
+    if normalized_origin:
+        allowed_origins.append(normalized_origin)
 
 # Добавляем localhost для разработки если не указан
 if "http://localhost:3000" not in allowed_origins:
