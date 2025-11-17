@@ -28,10 +28,20 @@ app = FastAPI(
     version="1.0.0"
 )
 
-# CORS для локальной разработки
+# CORS настройка
+# Получаем разрешенные домены из переменной окружения
+allowed_origins_str = os.getenv("ALLOWED_ORIGINS", "http://localhost:3000")
+allowed_origins = [origin.strip() for origin in allowed_origins_str.split(",")]
+
+# Добавляем localhost для разработки если не указан
+if "http://localhost:3000" not in allowed_origins:
+    allowed_origins.append("http://localhost:3000")
+
+logger.info(f"🌐 Разрешенные CORS origins: {allowed_origins}")
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=allowed_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
